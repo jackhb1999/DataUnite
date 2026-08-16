@@ -193,6 +193,8 @@ class CrossDbManager:
         self._loaded_extensions: set[str] = set()
         self._file_views: dict[str, dict] = {}
         self._odbc_views: dict[str, dict] = {}
+        #: 编辑器补全词表缓存，数据源变更时置空重建。
+        self._words_cache: Optional[list[str]] = None
 
     def _ensure_extension(self, name: str) -> None:
         """按需加载 DuckDB 扩展；未内置时尝试联网安装一次。"""
@@ -219,10 +221,14 @@ class CrossDbManager:
         path: str,
         alias: Optional[str] = None,
         db_type: Optional[str] = None,
+        *,
+        read_only: bool = False,
     ) -> str:
         """附加一个数据库文件到连接，返回实际使用的别名。
 
         db_type 可为 "duckdb" / "sqlite" / "auto"（按文件头识别）。
+        read_only=True 时以只读方式附加（用于随应用分发的演示数据，
+        避免在只读安装目录产生 WAL 文件）。
         """
         raw = os.path.expanduser(path.strip())
         path = os.path.abspath(raw)
@@ -244,9 +250,15 @@ class CrossDbManager:
             if resolved_type == "sqlite":
                 self._ensure_extension("sqlite")
             sql = f"ATTACH '{_escape_single(path)}' AS {_quote_ident(alias)}"
+            options = []
             if resolved_type:
-                sql += f" (TYPE {resolved_type})"
+                options.append(f"TYPE {resolved_type}")
+            if read_only:
+                options.append("READ_ONLY")
+            if options:
+                sql += f" ({', '.join(options)})"
             self._con.execute(sql)
+            self._words_cache = None
         return alias
 
     def attach_remote(
@@ -313,6 +325,7 @@ class CrossDbManager:
                 f"AS {_quote_ident(alias)} (TYPE {db_type})"
             )
             self._con.execute(sql)
+            self._words_cache = None
         return alias
 
     def attach_odbc(
@@ -373,6 +386,7 @@ class CrossDbManager:
                 "remote_sql": remote_sql,
                 "var": var_name,
             }
+            self._words_cache = None
         return alias
 
     # ------------------------------------------------------------------
@@ -425,6 +439,7 @@ class CrossDbManager:
                 self._register_html(alias, path)
                 info["registered"] = True
             self._file_views[alias] = info
+            self._words_cache = None
         return alias
 
     def _resolve_kind(self, path: str, kind: str) -> str:
@@ -700,11 +715,13 @@ class CrossDbManager:
                 )
             self._file_views.pop(alias, None)
             self._odbc_views.pop(alias, None)
+            self._words_cache = None
 
     def detach(self, alias: str) -> None:
         """卸载一个已附加的数据库。"""
         with self._lock:
             self._con.execute(f"DETACH {_quote_ident(alias)}")
+            self._words_cache = None
 
     def list_databases(self) -> list[dict]:
         with self._lock:
@@ -725,6 +742,17 @@ class CrossDbManager:
                 "SELECT schema_name, table_name "
                 "FROM duckdb_tables() WHERE database_name = ? AND internal = false "
                 "ORDER BY schema_name, table_name",
+                [database],
+            ).fetchall()
+        return [{"schema": r[0], "name": r[1]} for r in rows]
+
+    def list_views(self, database: str) -> list[dict]:
+        """列出指定库下的视图（含 schema 信息）。"""
+        with self._lock:
+            rows = self._con.execute(
+                "SELECT schema_name, view_name "
+                "FROM duckdb_views() WHERE database_name = ? AND internal = false "
+                "ORDER BY schema_name, view_name",
                 [database],
             ).fetchall()
         return [{"schema": r[0], "name": r[1]} for r in rows]
@@ -778,6 +806,40 @@ class CrossDbManager:
             if db["name"] == name:
                 return db["path"] or ""
         return ""
+
+    def autocomplete_words(self) -> list[str]:
+        """返回用于 SQL 编辑器自动补全的标识符词表。
+
+        词表来自当前已附加/注册的数据源：库名、表名（含 库.表 与
+        库.schema.表）、列名、文件视图别名。数据源变更时缓存自动失效。
+        """
+        with self._lock:
+            if self._words_cache is not None:
+                return list(self._words_cache)
+            words: set[str] = set()
+            for db in self.list_databases_unlocked():
+                db_name = db["name"]
+                words.add(db_name)
+                for t in self.list_tables(db_name):
+                    words.add(t["name"])
+                    words.add(f'{db_name}.{t["name"]}')
+                    words.add(f'{db_name}.{t["schema"]}.{t["name"]}')
+                    for c in self.list_columns(db_name, t["schema"], t["name"]):
+                        words.add(c["name"])
+                for v in self.list_views(db_name):
+                    words.add(v["name"])
+                    words.add(f'{db_name}.{v["name"]}')
+                    words.add(f'{db_name}.{v["schema"]}.{v["name"]}')
+                    for c in self.list_columns(db_name, v["schema"], v["name"]):
+                        words.add(c["name"])
+            for f in self.list_files():
+                alias = f["alias"]
+                words.add(alias)
+                words.add(f"memory.{alias}")
+                for c in self.list_view_columns(alias):
+                    words.add(c["name"])
+            self._words_cache = sorted(words)
+            return list(self._words_cache)
 
     # ------------------------------------------------------------------
     # SQL 执行

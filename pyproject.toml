@@ -1,10 +1,11 @@
 [project]
 name = "DataUnite"
 version = "0.1.0"
-description = "数据可合并查询"
+description = "跨库 SQL 查询"
 requires-python = ">=3.13"
 dependencies = [
     "duckdb[all]>=1.5.5",
+    "flet-code-editor>=0.86.3",
     "flet-datatable2>=0.86.3",
     "flet[all]>=0.86.3",
     "openpyxl>=3.1.5",
@@ -14,5 +15,22 @@ dependencies = [
 
 
 [tool.uv]
-#index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
-index-url = "https://mirrors.zju.edu.cn/pypi/web/simple"
+index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+#index-url = "https://mirrors.zju.edu.cn/pypi/web/simple"
+
+
+[tool.flet]
+# 发布产物/窗口名称。
+product = "DataUnite"
+
+[tool.flet.app]
+# 打包时排除开发目录与运行期数据，避免安装包臃肿或携带旧元数据。
+exclude = [
+    ".venv",
+    ".git",
+    ".idea",
+    ".flet",
+    "__pycache__",
+    "build",
+    "data/metadata.duckdb",
+]

@@ -8,8 +8,10 @@ from typing import Any, Optional
 
 import duckdb
 
-#: 元数据文件位置（项目 data 目录下）。
-METADATA_PATH = Path(__file__).resolve().parent.parent / "data" / "metadata.duckdb"
+from core.app_paths import metadata_path
+
+#: 元数据文件位置（用户数据目录，随应用分发的 data/ 目录不再写入）。
+METADATA_PATH = metadata_path()
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS data_sources (
@@ -35,6 +37,10 @@ CREATE TABLE IF NOT EXISTS sql_composes (
     writable   BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT current_timestamp,
     updated_at TIMESTAMP DEFAULT current_timestamp
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key   VARCHAR PRIMARY KEY,
+    value VARCHAR DEFAULT ''
 );
 """
 
@@ -124,6 +130,27 @@ class MetaStore:
         with self._lock:
             self._con.execute(
                 "DELETE FROM data_sources WHERE alias = ?", [alias]
+            )
+
+    # ------------------------------------------------------------------
+    # 应用设置
+    # ------------------------------------------------------------------
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        """读取应用设置；不存在时返回 default。"""
+        with self._lock:
+            row = self._con.execute(
+                "SELECT value FROM settings WHERE key = ?", [key]
+            ).fetchone()
+        return row[0] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        """写入应用设置（key 冲突时更新）。"""
+        with self._lock:
+            self._con.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [key, value],
             )
 
     # ------------------------------------------------------------------

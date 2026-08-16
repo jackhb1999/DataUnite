@@ -16,6 +16,8 @@ from core.duck_manager import (
     CrossDbManager,
     get_manager,
 )
+from core.app_paths import data_dir
+from core.i18n import set_language, t as _t
 from core.meta_store import MetaStore, get_meta_store
 
 DEFAULT_SQL = """-- 跨库 JOIN 示例：customers 库的客户 × sales 库的订单
@@ -30,15 +32,15 @@ GROUP BY c.name, c.city
 ORDER BY 总金额 DESC;
 """
 
-#: 演示数据：相对项目根目录的路径与附加别名。
+#: 演示数据：随应用分发的 data/ 目录，启动时只读附加。
 DEMO_DBS = [
-    ("data/sales.duckdb", "sales"),
-    ("data/customers.duckdb", "customers"),
+    (str(data_dir() / "sales.duckdb"), "sales"),
+    (str(data_dir() / "customers.duckdb"), "customers"),
 ]
 
 #: 启动时自动注册的演示文件（存在才注册）。
 DEMO_FILES = [
-    ("data/demo_sales.csv", "demo_sales", "csv"),
+    (str(data_dir() / "demo_sales.csv"), "demo_sales", "csv"),
 ]
 
 
@@ -56,8 +58,11 @@ class WorkspaceState:
     expanded_tables: dict[tuple, bool] = field(default_factory=dict)
     expanded_files: dict[str, bool] = field(default_factory=dict)
     composes: list[ComposeItem] = field(default_factory=list)
-    status: str = "就绪"
+    status: str = field(default_factory=lambda: _t("sq.ready"))
     select_mode: bool = False
+    theme_mode: str = "system"
+    lang: str = "zh"
+    view: str = "main"  # main | settings
     # 附加数据库表单
     source: str = "duckdb"  # duckdb | sqlite | csv | excel | mysql | postgres
     alias: str = ""
@@ -76,32 +81,32 @@ class WorkspaceState:
 
 
 _DB_TYPE_LABELS = {
-    "duckdb": "DuckDB",
-    "sqlite": "SQLite",
-    "mysql": "MySQL",
-    "postgres": "PostgreSQL",
-    "odbc": "ODBC",
+    "duckdb": "src.dbtype_duckdb",
+    "sqlite": "src.dbtype_sqlite",
+    "mysql": "src.dbtype_mysql",
+    "postgres": "src.dbtype_postgres",
+    "odbc": "src.dbtype_odbc",
 }
 
 _FILE_KIND_LABELS = {
-    "csv": "CSV",
-    "xlsx": "Excel",
-    "xls": "Excel",
-    "json": "JSON",
-    "odbc": "ODBC",
+    "csv": "src.kind_csv",
+    "xlsx": "src.kind_excel",
+    "xls": "src.kind_excel",
+    "json": "src.kind_json",
+    "odbc": "src.kind_odbc",
 }
 
 _FILE_PATH_LABELS = {
-    "duckdb": "DuckDB 文件路径",
-    "sqlite": "SQLite 文件路径",
-    "csv": "CSV 文件路径",
-    "excel": "Excel 文件路径",
-    "json": "JSON 文件路径",
+    "duckdb": "src.path_duckdb",
+    "sqlite": "src.path_sqlite",
+    "csv": "src.path_csv",
+    "excel": "src.path_excel",
+    "json": "src.path_json",
 }
 
 
 def _db_type_label(db_type: str) -> str:
-    return _DB_TYPE_LABELS.get(db_type, "其他")
+    return _t(_DB_TYPE_LABELS.get(db_type, "src.dbtype_other"))
 
 
 def _table_ref(db: str, schema: str, name: str) -> str:
@@ -113,20 +118,10 @@ def _seed_demo_sources(meta: MetaStore) -> None:
     """首次运行（元数据为空）时写入演示数据源。"""
     if meta.list_sources():
         return
-    root = Path(__file__).resolve().parent.parent
-    demo = [
-        ("duckdb", "sales", str(root / "data" / "sales.duckdb"), {}, {}),
-        (
-            "duckdb",
-            "customers",
-            str(root / "data" / "customers.duckdb"),
-            {},
-            {},
-        ),
-        ("csv", "demo_sales", str(root / "data" / "demo_sales.csv"), {}, {}),
-    ]
-    for src_type, alias, path, _kv, _extra in demo:
-        meta.add_source(type=src_type, alias=alias, path=path)
+    for path, alias in DEMO_DBS:
+        meta.add_source(type="duckdb", alias=alias, path=path)
+    for path, alias, kind in DEMO_FILES:
+        meta.add_source(type=kind, alias=alias, path=path)
 
 
 def _seed_demo_composes(meta: MetaStore) -> None:
@@ -145,7 +140,12 @@ def _attach_from_row(manager: CrossDbManager, row: dict) -> str:
     """按元数据行执行附加，返回别名；失败抛异常。"""
     src_type = row["type"]
     if src_type in ("duckdb", "sqlite"):
-        return manager.attach(row["path"], row["alias"], src_type)
+        return manager.attach(
+            row["path"],
+            row["alias"],
+            src_type,
+            read_only=_is_bundled_demo(row["path"]),
+        )
     if src_type in ("csv", "excel", "json"):
         return manager.attach_file(
             row["path"],
@@ -175,7 +175,15 @@ def _attach_from_row(manager: CrossDbManager, row: dict) -> str:
             conn_str=row.get("dsn", ""),
             query=row.get("table_name", ""),
         )
-    raise ValueError(f"未知数据源类型: {src_type}")
+    raise ValueError(_t("src.unknown_type", type=src_type))
+
+
+def _is_bundled_demo(path: str) -> bool:
+    """路径是否位于随应用分发的演示数据目录（需要只读附加）。"""
+    try:
+        return Path(path).resolve().is_relative_to(data_dir().resolve())
+    except (ValueError, OSError):
+        return False
 
 
 def _source_form_fields(
@@ -196,15 +204,19 @@ def _source_form_fields(
         [
             ft.Dropdown(
                 value=state.source,
-                label="连接类型",
+                label=_t("src.conn_type"),
                 options=[
-                    ft.DropdownOption(key="duckdb", text="DuckDB 文件"),
-                    ft.DropdownOption(key="sqlite", text="SQLite 文件"),
-                    ft.DropdownOption(key="csv", text="CSV 文件"),
                     ft.DropdownOption(
-                        key="excel", text="Excel 文件（xlsx / xls）"
+                        key="duckdb", text=_t("src.type_duckdb")
                     ),
-                    ft.DropdownOption(key="json", text="JSON 文件"),
+                    ft.DropdownOption(
+                        key="sqlite", text=_t("src.type_sqlite")
+                    ),
+                    ft.DropdownOption(key="csv", text=_t("src.type_csv")),
+                    ft.DropdownOption(
+                        key="excel", text=_t("src.type_excel")
+                    ),
+                    ft.DropdownOption(key="json", text=_t("src.type_json")),
                     ft.DropdownOption(key="mysql", text="MySQL"),
                     ft.DropdownOption(key="postgres", text="PostgreSQL"),
                     ft.DropdownOption(key="odbc", text="ODBC"),
@@ -212,7 +224,7 @@ def _source_form_fields(
                 on_select=on_source_change,
             ),
             ft.TextField(
-                label="别名（文件类型留空自动取文件名）",
+                label=_t("src.alias_label"),
                 value=state.alias,
                 on_change=lambda e: setattr(state, "alias", e.control.value),
             ),
@@ -221,8 +233,10 @@ def _source_form_fields(
                 content=ft.Column(
                     [
                         ft.TextField(
-                            label=_FILE_PATH_LABELS.get(
-                                state.source, "文件路径"
+                            label=_t(
+                                _FILE_PATH_LABELS.get(
+                                    state.source, "src.path_default"
+                                )
                             ),
                             value=state.db_path,
                             on_change=lambda e: setattr(
@@ -231,16 +245,18 @@ def _source_form_fields(
                             read_only=True,
                             suffix_icon=ft.IconButton(
                                 icon=ft.Icons.FOLDER_OPEN,
-                                tooltip="浏览文件",
+                                tooltip=_t("src.browse"),
                                 on_click=pick_db_file,
                             ),
                         ),
                         ft.Dropdown(
                             visible=state.source == "csv",
                             value=state.csv_encoding,
-                            label="编码",
+                            label=_t("src.encoding"),
                             options=[
-                                ft.DropdownOption(key="auto", text="自动检测"),
+                                ft.DropdownOption(
+                                    key="auto", text=_t("src.encoding_auto")
+                                ),
                                 ft.DropdownOption(key="utf-8", text="UTF-8"),
                                 ft.DropdownOption(
                                     key="gb18030", text="GBK / GB18030"
@@ -254,7 +270,7 @@ def _source_form_fields(
                         ),
                         ft.TextField(
                             visible=state.source == "excel",
-                            label="工作表（留空取第一个非空表）",
+                            label=_t("src.sheet_label"),
                             value=state.sheet,
                             on_change=lambda e: setattr(
                                 state, "sheet", e.control.value
@@ -269,7 +285,7 @@ def _source_form_fields(
                 content=ft.Column(
                     [
                         ft.TextField(
-                            label="主机",
+                            label=_t("src.host"),
                             value=state.host,
                             on_change=lambda e: setattr(
                                 state, "host", e.control.value
@@ -278,7 +294,7 @@ def _source_form_fields(
                         ft.Row(
                             [
                                 ft.TextField(
-                                    label="端口",
+                                    label=_t("src.port"),
                                     value=state.port,
                                     width=110,
                                     on_change=lambda e: setattr(
@@ -286,7 +302,7 @@ def _source_form_fields(
                                     ),
                                 ),
                                 ft.TextField(
-                                    label="用户名",
+                                    label=_t("src.username"),
                                     value=state.user,
                                     expand=True,
                                     on_change=lambda e: setattr(
@@ -297,7 +313,7 @@ def _source_form_fields(
                             spacing=8,
                         ),
                         ft.TextField(
-                            label="密码",
+                            label=_t("src.password"),
                             value=state.password,
                             password=True,
                             can_reveal_password=True,
@@ -306,16 +322,16 @@ def _source_form_fields(
                             ),
                         ),
                         ft.TextField(
-                            label="数据库名",
+                            label=_t("src.database"),
                             value=state.dbname,
                             on_change=lambda e: setattr(
                                 state, "dbname", e.control.value
                             ),
                         ),
                         ft.TextField(
-                            label="附加参数（可选）",
+                            label=_t("src.extra_label"),
                             value=state.extra,
-                            hint_text="如 sslmode=require",
+                            hint_text=_t("src.extra_hint"),
                             on_change=lambda e: setattr(
                                 state, "extra", e.control.value
                             ),
@@ -329,15 +345,15 @@ def _source_form_fields(
                 content=ft.Column(
                     [
                         ft.TextField(
-                            label="DSN 名称（可选）",
+                            label=_t("src.dsn_label"),
                             value=state.dsn,
-                            hint_text="系统已配置的 ODBC 数据源，如 MySQL_DSN",
+                            hint_text=_t("src.dsn_hint"),
                             on_change=lambda e: setattr(
                                 state, "dsn", e.control.value
                             ),
                         ),
                         ft.TextField(
-                            label="连接串（可选，与 DSN 二选一）",
+                            label=_t("src.conn_str_label"),
                             value=state.conn_str,
                             multiline=True,
                             min_lines=2,
@@ -350,17 +366,17 @@ def _source_form_fields(
                             ),
                         ),
                         ft.TextField(
-                            label="远程表名或查询",
+                            label=_t("src.remote_query_label"),
                             value=state.dbname,
-                            hint_text="如 dbo.users / public.orders / SELECT ...",
+                            hint_text=_t("src.remote_query_hint"),
                             on_change=lambda e: setattr(
                                 state, "dbname", e.control.value
                             ),
                         ),
                         ft.TextField(
-                            label="附加参数（可选，追加到连接串）",
+                            label=_t("src.extra_odbc_label"),
                             value=state.extra,
-                            hint_text="如 UID=sa;PWD=***",
+                            hint_text=_t("src.extra_odbc_hint"),
                             on_change=lambda e: setattr(
                                 state, "extra", e.control.value
                             ),
@@ -373,7 +389,7 @@ def _source_form_fields(
                 [
                     ft.Container(expand=True),
                     ft.FilledButton(
-                        "附加",
+                        _t("src.attach"),
                         icon=ft.Icons.ADD_LINK,
                         on_click=on_attach,
                     ),
@@ -425,18 +441,30 @@ def SQLWorkspace():
             )
             for c in meta.list_composes()
         ]
+        state.theme_mode = meta.get_setting("theme_mode", "system") or "system"
+        state.lang = meta.get_setting("lang", "zh") or "zh"
+        set_language(state.lang)
         if failed:
-            state.status = f"部分数据源附加失败：{'；'.join(failed)}"
+            state.status = _t(
+                "ws.status_failed", detail="；".join(failed)
+            )
         else:
-            state.status = (
-                f"已从元数据加载 {len(rows)} 个数据源、"
-                f"{len(state.composes)} 个 SQL 面板"
+            state.status = _t(
+                "ws.status_loaded",
+                sources=len(rows),
+                panels=len(state.composes),
             )
         return state
 
     state, _ = ft.use_state(initial_state)
     file_picker, _ = ft.use_state(ft.FilePicker)
     clipboard, _ = ft.use_state(ft.Clipboard)
+    add_dialog, set_add_dialog = ft.use_state(lambda: None)
+
+    def _apply_theme():
+        page.theme_mode = ft.ThemeMode[state.theme_mode.upper()]
+
+    ft.use_effect(_apply_theme, [state.theme_mode])
 
     # ------------------------------------------------------------------
     # 数据库管理
@@ -457,19 +485,21 @@ def SQLWorkspace():
             f["alias"]: manager.list_view_columns(f["alias"])
             for f in state.files
         }
-        state.status = f"数据源：{len(state.dbs) + len(state.files)} 个"
+        state.status = _t(
+            "ws.status_sources", n=len(state.dbs) + len(state.files)
+        )
 
     def _attach_from_state() -> str:
         """按表单状态执行附加，返回别名；失败抛异常。"""
         if state.source in ("duckdb", "sqlite"):
             path = state.db_path.strip()
             if not path:
-                raise ValueError("请先选择数据库文件")
+                raise ValueError(_t("src.need_db_file"))
             return manager.attach(path, state.alias, state.source)
         if state.source in ("csv", "excel", "json"):
             path = state.db_path.strip()
             if not path:
-                raise ValueError("请先选择数据文件")
+                raise ValueError(_t("src.need_data_file"))
             return manager.attach_file(
                 path,
                 state.alias,
@@ -485,7 +515,7 @@ def SQLWorkspace():
             dsn = state.dsn.strip()
             conn = state.conn_str.strip()
             if not dsn and not conn:
-                raise ValueError("请填写 DSN 名称或 ODBC 连接串")
+                raise ValueError(_t("src.need_odbc"))
             return manager.attach_odbc(
                 state.alias,
                 conn_str=f"DSN={dsn}" if dsn else conn,
@@ -518,7 +548,7 @@ def SQLWorkspace():
             return f"DSN={dsn}"
         if conn:
             return conn
-        raise ValueError("请填写 DSN 名称或 ODBC 连接串")
+        raise ValueError(_t("src.need_odbc"))
 
     def _save_source_to_meta(alias: str):
         meta.add_source(
@@ -544,7 +574,7 @@ def SQLWorkspace():
     def _build_add_dialog() -> ft.AlertDialog:
         return ft.AlertDialog(
             modal=False,
-            title=ft.Text("添加数据源"),
+            title=ft.Text(_t("dl.add_source")),
             content=_source_form_fields(
                 state,
                 file_picker,
@@ -553,13 +583,11 @@ def SQLWorkspace():
                 pick_db_file,
             ),
             actions=[
-                ft.TextButton("取消", on_click=lambda _e: page.pop_dialog()),
+                ft.TextButton(
+                    _t("dl.cancel"), on_click=lambda _e: page.pop_dialog()
+                ),
             ],
         )
-
-    def _reopen_add_dialog():
-        page.pop_dialog()
-        page.show_dialog(_build_add_dialog())
 
     def on_source_change(e):
         state.source = e.control.value
@@ -567,7 +595,17 @@ def SQLWorkspace():
             state.port = "3306"
         elif state.source == "postgres" and not state.port:
             state.port = "5432"
-        _reopen_add_dialog()
+        dialog = add_dialog
+        if dialog is not None:
+            # 原地替换表单内容，避免关闭再重开导致弹窗/遮罩闪烁。
+            dialog.content = _source_form_fields(
+                state,
+                file_picker,
+                do_attach,
+                on_source_change,
+                pick_db_file,
+            )
+            dialog.update()
 
     async def pick_db_file(_e):
         exts = {
@@ -578,7 +616,7 @@ def SQLWorkspace():
             "json": ["json", "jsonl", "ndjson"],
         }.get(state.source, [])
         picked = await file_picker.pick_files(
-            dialog_title="选择数据文件",
+            dialog_title=_t("src.pick_file"),
             file_type=ft.FilePickerFileType.CUSTOM,
             allowed_extensions=exts,
         )
@@ -586,22 +624,24 @@ def SQLWorkspace():
             state.db_path = picked[0].path
 
     def open_add_source_dialog(_e=None):
-        page.show_dialog(_build_add_dialog())
+        dialog = _build_add_dialog()
+        set_add_dialog(dialog)
+        page.show_dialog(dialog)
 
     def do_attach(_ev):
         try:
             alias = _attach_from_state()
         except Exception as exc:  # noqa: BLE001 - 异常要展示给用户
-            state.status = f"附加失败：{exc}"
+            state.status = _t("ws.attach_failed", detail=exc)
             return
         try:
             _save_source_to_meta(alias)
         except Exception as exc:  # noqa: BLE001
-            state.status = f"已附加但持久化失败：{exc}"
+            state.status = _t("ws.attach_saved_failed", detail=exc)
             return
         _reset_form()
         refresh_dbs()
-        state.status = f"已附加数据源：{alias}"
+        state.status = _t("ws.attached", alias=alias)
         page.pop_dialog()
 
     def confirm_detach_file(alias: str):
@@ -609,22 +649,24 @@ def SQLWorkspace():
             manager.detach_file(alias)
             meta.remove_source(alias)
         except Exception as exc:  # noqa: BLE001
-            state.status = f"移除失败：{exc}"
+            state.status = _t("ws.detach_file_failed", detail=exc)
         else:
             refresh_dbs()
-            state.status = f"已移除数据文件：{alias}"
+            state.status = _t("ws.file_removed", alias=alias)
         page.pop_dialog()
 
     def do_detach_file(alias: str):
         page.show_dialog(
             ft.AlertDialog(
                 modal=True,
-                title=ft.Text("移除数据文件"),
-                content=ft.Text(f"确定要移除文件视图 “{alias}” 吗？"),
+                title=ft.Text(_t("dl.detach_file")),
+                content=ft.Text(_t("dl.detach_file_confirm", alias=alias)),
                 actions=[
-                    ft.TextButton("取消", on_click=lambda _e: page.pop_dialog()),
+                    ft.TextButton(
+                        _t("dl.cancel"), on_click=lambda _e: page.pop_dialog()
+                    ),
                     ft.FilledButton(
-                        "移除",
+                        _t("dl.remove"),
                         on_click=lambda _e: confirm_detach_file(alias),
                     ),
                 ],
@@ -636,22 +678,24 @@ def SQLWorkspace():
             manager.detach(name)
             meta.remove_source(name)
         except Exception as exc:  # noqa: BLE001
-            state.status = f"卸载失败：{exc}"
+            state.status = _t("ws.detach_failed", detail=exc)
         else:
             refresh_dbs()
-            state.status = f"已卸载数据库：{name}"
+            state.status = _t("ws.detached", name=name)
         page.pop_dialog()
 
     def do_detach(name: str):
         page.show_dialog(
             ft.AlertDialog(
                 modal=True,
-                title=ft.Text("卸载数据库"),
-                content=ft.Text(f"确定要卸载数据库 “{name}” 吗？"),
+                title=ft.Text(_t("dl.detach_db")),
+                content=ft.Text(_t("dl.detach_db_confirm", name=name)),
                 actions=[
-                    ft.TextButton("取消", on_click=lambda _e: page.pop_dialog()),
+                    ft.TextButton(
+                        _t("dl.cancel"), on_click=lambda _e: page.pop_dialog()
+                    ),
                     ft.FilledButton(
-                        "卸载",
+                        _t("dl.detach"),
                         on_click=lambda _e: confirm_detach(name),
                     ),
                 ],
@@ -666,58 +710,63 @@ def SQLWorkspace():
         compose_id = meta.add_compose(title=title, sql=sql, writable=False)
         item = ComposeItem(id=compose_id, title=title, sql=sql, writable=False)
         state.composes.append(item)
-        state.status = f"已新增预览面板：{title}"
+        state.status = _t("ws.preview_added", title=title)
         await run_compose(item, manager)
 
     async def preview_file(alias: str):
         await _add_preview_compose(
-            f"预览 {alias}", f'SELECT * FROM "{alias}" LIMIT 100;'
+            f"{_t('ws.preview_prefix')}{alias}",
+            f'SELECT * FROM "{alias}" LIMIT 100;',
         )
 
     async def preview_table(db: str, schema: str, name: str):
         await _add_preview_compose(
-            f"预览 {name}",
+            f"{_t('ws.preview_prefix')}{name}",
             f"SELECT * FROM {_table_ref(db, schema, name)} LIMIT 100;",
         )
 
     def add_compose(_e=None):
+        panel_no = len(state.composes) + 1
+        title = _t("sq.sql_title", n=panel_no)
         compose_id = meta.add_compose(
-            title=f"SQL {len(state.composes) + 1}",
+            title=title,
             sql="",
             writable=False,
         )
         state.composes.append(
             ComposeItem(
                 id=compose_id,
-                title=f"SQL {len(state.composes) + 1}",
+                title=title,
                 sql="",
                 writable=False,
             )
         )
-        state.status = f"已新增 SQL 面板：SQL {len(state.composes)}"
+        state.status = _t("ws.panel_added", title=title)
 
     def confirm_remove_compose(compose_id: int):
         try:
             meta.remove_compose(compose_id)
         except Exception as exc:  # noqa: BLE001
-            state.status = f"删除失败：{exc}"
+            state.status = _t("ws.delete_failed", detail=exc)
         else:
             state.composes = [
                 c for c in state.composes if c.id != compose_id
             ]
-            state.status = "已删除 SQL 面板"
+            state.status = _t("ws.panel_deleted")
         page.pop_dialog()
 
     def remove_compose(compose_id: int):
         page.show_dialog(
             ft.AlertDialog(
                 modal=True,
-                title=ft.Text("删除 SQL 面板"),
-                content=ft.Text("确定要删除该 SQL 面板吗？其中的 SQL 与说明将被删除。"),
+                title=ft.Text(_t("dl.delete_panel")),
+                content=ft.Text(_t("dl.delete_panel_confirm")),
                 actions=[
-                    ft.TextButton("取消", on_click=lambda _e: page.pop_dialog()),
+                    ft.TextButton(
+                        _t("dl.cancel"), on_click=lambda _e: page.pop_dialog()
+                    ),
                     ft.FilledButton(
-                        "删除",
+                        _t("dl.delete"),
                         on_click=lambda _e: confirm_remove_compose(compose_id),
                     ),
                 ],
@@ -733,28 +782,30 @@ def SQLWorkspace():
             for c in selected:
                 meta.remove_compose(c.id)
         except Exception as exc:  # noqa: BLE001
-            state.status = f"批量删除失败：{exc}"
+            state.status = _t("ws.batch_delete_failed", detail=exc)
         else:
             ids = {c.id for c in selected}
             state.composes = [c for c in state.composes if c.id not in ids]
-            state.status = f"已删除 {len(selected)} 个 SQL 面板"
+            state.status = _t("ws.batch_deleted", n=len(selected))
         state.select_mode = False
         page.pop_dialog()
 
     def delete_selected(_e=None):
         count = sum(1 for c in state.composes if c.selected)
         if count == 0:
-            state.status = "请先勾选要删除的 SQL 面板"
+            state.status = _t("ws.select_first")
             return
         page.show_dialog(
             ft.AlertDialog(
                 modal=True,
-                title=ft.Text("批量删除 SQL 面板"),
-                content=ft.Text(f"确定要删除选中的 {count} 个 SQL 面板吗？"),
+                title=ft.Text(_t("dl.batch_delete")),
+                content=ft.Text(_t("dl.batch_delete_confirm", n=count)),
                 actions=[
-                    ft.TextButton("取消", on_click=lambda _e: page.pop_dialog()),
+                    ft.TextButton(
+                        _t("dl.cancel"), on_click=lambda _e: page.pop_dialog()
+                    ),
                     ft.FilledButton(
-                        "删除",
+                        _t("dl.delete"),
                         on_click=lambda _e: confirm_delete_selected(),
                     ),
                 ],
@@ -773,7 +824,9 @@ def SQLWorkspace():
         any_expanded = any(c.expanded for c in state.composes)
         for c in state.composes:
             c.expanded = not any_expanded
-        state.status = "已全部折叠" if any_expanded else "已全部展开"
+        state.status = (
+            _t("ws.collapsed_all") if any_expanded else _t("ws.expanded_all")
+        )
 
     async def copy_table_ref(
         db: str, schema: str, name: str, mode: str
@@ -782,13 +835,37 @@ def SQLWorkspace():
         text = full if mode == "full" else name
         await clipboard.set(text)
         state.status = (
-            f"已复制{'完整引用' if mode == 'full' else '表名'}：{text}"
+            _t("ws.copied_ref", text=text)
+            if mode == "full"
+            else _t("ws.copied_name", text=text)
         )
 
     async def copy_file_ref(alias: str):
         text = f'"{alias}"'
         await clipboard.set(text)
-        state.status = f"已复制引用：{text}"
+        state.status = _t("ws.copied_ref", text=text)
+
+    # ------------------------------------------------------------------
+    # 主题 / 语言 / 关于
+    # ------------------------------------------------------------------
+
+    def on_theme_change(e):
+        value = e.control.value
+        state.theme_mode = value
+        page.theme_mode = ft.ThemeMode[value.upper()]
+        meta.set_setting("theme_mode", value)
+
+    def on_lang_change(e):
+        value = e.control.value
+        set_language(value)
+        meta.set_setting("lang", value)
+        state.lang = value
+
+    def go_settings(_e=None):
+        state.view = "settings"
+
+    def go_main(_e=None):
+        state.view = "main"
 
     def toggle_db(name: str):
         state.expanded_dbs = {
@@ -860,7 +937,7 @@ def SQLWorkspace():
                     spacing=8,
                 )
                 for c in cols
-            ] or [ft.Text("无列信息", size=12, color=ft.Colors.GREY)]
+            ] or [ft.Text(_t("ws.no_columns"), size=12, color=ft.Colors.GREY)]
             table_tile = ft.Container(
                 on_click=make_toggle_table_handler(),
                 padding=ft.Padding(left=8, top=4, bottom=4, right=8),
@@ -883,7 +960,7 @@ def SQLWorkspace():
                                     expand=True,
                                 ),
                                 ft.Text(
-                                    f"{len(cols)} 列",
+                                    _t("ws.columns_count", n=len(cols)),
                                     size=11,
                                     color=ft.Colors.GREY,
                                 ),
@@ -899,11 +976,11 @@ def SQLWorkspace():
                             content=ft.Column(
                                 [
                                     *col_rows,
-                                    ft.TextButton(
-                                        "预览",
-                                        icon=ft.Icons.PLAY_ARROW,
-                                        on_click=make_preview_handler(),
-                                    ),
+                                ft.TextButton(
+                                    _t("ws.preview"),
+                                    icon=ft.Icons.PLAY_ARROW,
+                                    on_click=make_preview_handler(),
+                                ),
                                 ],
                                 spacing=2,
                             ),
@@ -917,12 +994,12 @@ def SQLWorkspace():
                     content=table_tile,
                     secondary_items=[
                         ft.PopupMenuItem(
-                            content="复制完整引用（数据源.库.表）",
+                            content=_t("ws.menu_copy_full"),
                             icon=ft.Icons.COPY,
                             on_click=make_copy_handler("full"),
                         ),
                         ft.PopupMenuItem(
-                            content="复制表名",
+                            content=_t("ws.menu_copy_name"),
                             icon=ft.Icons.COPY_ALL,
                             on_click=make_copy_handler("name"),
                         ),
@@ -953,7 +1030,7 @@ def SQLWorkspace():
                             ft.Text(
                                 (
                                     f"{_db_type_label(db['type'])}"
-                                    f" · {len(tables)} 张表"
+                                    f" · {_t('ws.tables_count', n=len(tables))}"
                                 ),
                                 size=12,
                                 color=ft.Colors.GREY,
@@ -972,7 +1049,7 @@ def SQLWorkspace():
                                 *table_items,
                                 ft.Divider(height=8),
                                 ft.OutlinedButton(
-                                    "卸载",
+                                    _t("ws.detach"),
                                     icon=ft.Icons.DELETE_OUTLINE,
                                     on_click=lambda _e, n=db_name: do_detach(n),
                                 ),
@@ -1025,20 +1102,30 @@ def SQLWorkspace():
                                 size=16,
                                 color=ft.Colors.GREY,
                             ),
-                            ft.Text(alias, size=13, expand=True),
                             ft.Text(
-                                (
-                                    f"{_FILE_KIND_LABELS.get(f['kind'], f['kind'])}"
-                                    f" · {f['path']}"
+                                alias,
+                                size=14,
+                                weight=ft.FontWeight.W_600,
+                                expand=True,
+                            ),
+                            ft.Text(
+                                _t(
+                                    _FILE_KIND_LABELS.get(
+                                        f['kind'], f['kind']
+                                    )
                                 ),
                                 size=11,
                                 color=ft.Colors.GREY,
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
                             ),
                         ],
                         spacing=4,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Text(
+                        f['path'],
+                        size=11,
+                        color=ft.Colors.GREY,
+                        text_align=ft.TextAlign.RIGHT,
                     ),
                     ft.Container(
                         visible=file_expanded,
@@ -1067,13 +1154,13 @@ def SQLWorkspace():
                                     for c in state.view_columns.get(alias, [])
                                 ],
                                 ft.TextButton(
-                                    "预览",
+                                    _t("ws.preview"),
                                     icon=ft.Icons.PLAY_ARROW,
                                     on_click=make_file_preview_handler(),
                                 ),
                                 ft.Divider(height=8),
                                 ft.OutlinedButton(
-                                    "移除",
+                                    _t("ws.remove"),
                                     icon=ft.Icons.DELETE_OUTLINE,
                                     on_click=lambda _e, a=alias: (
                                         do_detach_file(a)
@@ -1092,7 +1179,7 @@ def SQLWorkspace():
                 content=file_tile,
                 secondary_items=[
                     ft.PopupMenuItem(
-                        content="复制引用",
+                        content=_t("ws.menu_copy_ref"),
                         icon=ft.Icons.COPY,
                         on_click=make_file_copy_handler(),
                     ),
@@ -1108,7 +1195,7 @@ def SQLWorkspace():
                   ft.Row([
                 # ft.Text("数据源", size=18, weight=ft.FontWeight.BOLD),
                 ft.FilledButton(
-                    "添加数据源",
+                    _t("ws.add_source"),
                     icon=ft.Icons.ADD_LINK,
                     on_click=open_add_source_dialog,
                 ),]
@@ -1118,9 +1205,15 @@ def SQLWorkspace():
                 ft.Divider(),
                 ft.Row(
                     [
-                        ft.Text("数据源列表", weight=ft.FontWeight.BOLD),
                         ft.Text(
-                            f"{len(state.dbs) + len(state.files)} 个",
+                            _t("ws.sources_list"),
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                        ft.Text(
+                            (
+                                f"{len(state.dbs) + len(state.files)}"
+                                f"{_t('ws.count_suffix')}"
+                            ),
                             color=ft.Colors.GREY,
                         ),
                     ],
@@ -1158,7 +1251,7 @@ def SQLWorkspace():
                 ft.Row(
                     [
                         ft.Text(
-                            "SQL 面板",
+                            _t("ws.sql_panels"),
                             size=20,
                             weight=ft.FontWeight.BOLD,
                         ),
@@ -1169,10 +1262,15 @@ def SQLWorkspace():
                             size=12,
                         ),
                         ft.OutlinedButton(
+                            _t("set.title"),
+                            icon=ft.Icons.SETTINGS,
+                            on_click=go_settings,
+                        ),
+                        ft.OutlinedButton(
                             (
-                                "取消选择"
+                                _t("ws.cancel_selection")
                                 if state.select_mode
-                                else "批量选择"
+                                else _t("ws.select_multiple")
                             ),
                             icon=(
                                 ft.Icons.CLOSE
@@ -1183,9 +1281,9 @@ def SQLWorkspace():
                         ),
                         ft.OutlinedButton(
                             (
-                                "全部折叠"
+                                _t("ws.collapse_all")
                                 if any(c.expanded for c in state.composes)
-                                else "全部展开"
+                                else _t("ws.expand_all")
                             ),
                             icon=(
                                 ft.Icons.UNFOLD_LESS
@@ -1195,8 +1293,14 @@ def SQLWorkspace():
                             on_click=toggle_all_expand,
                         ),
                         ft.FilledButton(
-                            "删除选中 "
-                            f"({sum(1 for c in state.composes if c.selected)})",
+                            _t(
+                                "ws.delete_selected",
+                                n=sum(
+                                    1
+                                    for c in state.composes
+                                    if c.selected
+                                ),
+                            ),
                             icon=ft.Icons.DELETE_SWEEP,
                             visible=state.select_mode,
                             on_click=delete_selected,
@@ -1212,7 +1316,7 @@ def SQLWorkspace():
                             alignment=ft.Alignment.CENTER,
                             padding=40,
                             content=ft.Text(
-                                "暂无 SQL 面板，点击右下角 + 新增",
+                                _t("ws.no_panels"),
                                 color=ft.Colors.GREY,
                             ),
                         )
@@ -1231,12 +1335,87 @@ def SQLWorkspace():
     def _init_fab():
         page.floating_action_button = ft.FloatingActionButton(
             icon=ft.Icons.ADD,
-            tooltip="新增 SQL 面板",
+            tooltip=_t("ws.new_panel"),
             on_click=add_compose,
         )
 
     ft.use_effect(_init_fab, [])
 
+    # ------------------------------------------------------------------
+    # 设置二级页面：主题 / 语言 / 功能说明 / 依赖致谢
+    # ------------------------------------------------------------------
+    settings_view = ft.Container(
+        expand=True,
+        padding=ft.Padding(left=16, top=8, right=16, bottom=16),
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.IconButton(
+                            icon=ft.Icons.ARROW_BACK,
+                            tooltip=_t("set.back"),
+                            on_click=go_main,
+                        ),
+                        ft.Text(
+                            _t("set.title"),
+                            size=20,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Divider(),
+                ft.Text(_t("ws.theme"), weight=ft.FontWeight.W_600),
+                ft.Dropdown(
+                    value=state.theme_mode,
+                    width=220,
+                    options=[
+                        ft.DropdownOption(
+                            key="system",
+                            text=_t("ws.theme_system"),
+                        ),
+                        ft.DropdownOption(
+                            key="light",
+                            text=_t("ws.theme_light"),
+                        ),
+                        ft.DropdownOption(
+                            key="dark",
+                            text=_t("ws.theme_dark"),
+                        ),
+                    ],
+                    on_select=on_theme_change,
+                ),
+                ft.Text(_t("ws.language"), weight=ft.FontWeight.W_600),
+                ft.Dropdown(
+                    value=state.lang,
+                    width=220,
+                    options=[
+                        ft.DropdownOption(key="zh", text="简体中文"),
+                        ft.DropdownOption(key="en", text="English"),
+                    ],
+                    on_select=on_lang_change,
+                ),
+                ft.Divider(),
+                ft.Text(
+                    _t("about.features_title"),
+                    weight=ft.FontWeight.W_600,
+                ),
+                ft.Text(_t("about.features"), size=12),
+                ft.Divider(),
+                ft.Text(
+                    _t("about.thanks_title"),
+                    weight=ft.FontWeight.W_600,
+                ),
+                ft.Text(_t("about.thanks"), size=12),
+            ],
+            spacing=10,
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+        ),
+    )
+
+    if state.view == "settings":
+        return settings_view
     return ft.Row(
         [left_panel, right_panel],
         expand=True,
