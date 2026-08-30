@@ -84,7 +84,7 @@ class ComposeItem:
     sql: str = ""
     writable: bool = False
     show_note: bool = False
-    expanded: bool = True
+    expanded: bool = False
     selected: bool = False
     # 运行期状态
     result: Optional[QueryResult] = None
@@ -186,6 +186,7 @@ def exeSQLCompose(
     on_remove,
     index: int = 0,
     select_mode: bool = False,
+    on_select_change=None,
 ):
     """一块 SQL 面板：标题栏 + 说明 + 编辑器 + 执行 + 结果。"""
     item, _ = ft.use_state(item)
@@ -228,6 +229,25 @@ def exeSQLCompose(
 
     def toggle_expand(_e):
         item.expanded = not item.expanded
+
+    def on_selected_change(e):
+        item.selected = bool(e.control.value)
+        if on_select_change:
+            on_select_change()
+
+    # ---- 编辑器失焦时收起自动补全提示框 ----
+    # 不能在事件里直接改编辑器控件属性（flet 冻结控件），改用状态驱动。
+    autocomplete_on, set_autocomplete_on = ft.use_state(True)
+
+    async def on_editor_blur(_e):
+        """编辑器失去焦点后关闭补全弹层，避免提示框残留悬浮在页面上。"""
+        try:
+            set_autocomplete_on(False)
+            # 稍作等待后恢复开关，保证弹层已被销毁且不影响后续输入。
+            await asyncio.sleep(0.05)
+            set_autocomplete_on(True)
+        except Exception:  # noqa: BLE001 - 控件已销毁时忽略
+            pass
 
     # ---- 分页 ----
     def _go_page(target: int):
@@ -329,11 +349,6 @@ def exeSQLCompose(
             [
                 ft.Row(
                     [
-                        ft.Text(
-                            _describe(result, item.page_idx),
-                            color=ft.Colors.GREY,
-                            size=11,
-                        ),
                         ft.Container(expand=True),
                         ft.IconButton(
                             icon=ft.Icons.FIRST_PAGE,
@@ -425,9 +440,7 @@ def exeSQLCompose(
                             ft.Checkbox(
                                 value=item.selected,
                                 visible=select_mode,
-                                on_change=lambda e: setattr(
-                                    item, "selected", bool(e.control.value)
-                                ),
+                                on_change=on_selected_change,
                             ),
                             ft.IconButton(
                                 icon=(
@@ -515,11 +528,12 @@ def exeSQLCompose(
                                             width=gutter_width,
                                         ),
                                         padding=8,
-                                        autocomplete=True,
+                                        autocomplete=autocomplete_on,
                                         autocomplete_words=_autocomplete_words(
                                             manager
                                         ),
                                         on_change=on_sql_change,
+                                        on_blur=on_editor_blur,
                                     ),
                                 ),
                                 ft.Row(

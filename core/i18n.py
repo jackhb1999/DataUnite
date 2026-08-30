@@ -34,6 +34,20 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ws.about": {"zh": "关于", "en": "About"},
     "set.title": {"zh": "设置", "en": "Settings"},
     "set.back": {"zh": "返回", "en": "Back"},
+        "ws.loading": {"zh": "加载中…", "en": "Loading…"},
+    "ws.loading_source": {
+        "zh": "加载数据源 {n}/{total}…",
+        "en": "Loading data source {n}/{total}…",
+    },
+    "ws.loading_introspect": {
+        "zh": "读取数据库结构…",
+        "en": "Reading database schema…",
+    },
+    "ws.loading_views": {
+        "zh": "加载文件视图 {n}/{total}…",
+        "en": "Loading file views {n}/{total}…",
+    },
+    "ws.load_timeout": {"zh": "加载超时", "en": "Timed out"},
     "ws.status_loaded": {
         "zh": "已从元数据加载 {sources} 个数据源、{panels} 个 SQL 面板",
         "en": "Loaded {sources} data source(s), {panels} SQL panel(s)",
@@ -49,6 +63,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Attached but failed to persist: {detail}",
     },
     "ws.attached": {"zh": "已附加数据源：{alias}", "en": "Attached: {alias}"},
+    "ws.validate_failed": {
+        "zh": "新增校验失败，已回滚数据源 {alias}：{detail}",
+        "en": "Validation failed, rolled back source {alias}: {detail}",
+    },
     "ws.detach_file_failed": {"zh": "移除失败：{detail}", "en": "Failed to remove: {detail}"},
     "ws.file_removed": {"zh": "已移除数据文件：{alias}", "en": "Removed data file: {alias}"},
     "ws.detach_failed": {"zh": "卸载失败：{detail}", "en": "Failed to detach: {detail}"},
@@ -61,6 +79,11 @@ _STRINGS: dict[str, dict[str, str]] = {
     "ws.panel_added": {"zh": "已新增 SQL 面板：{title}", "en": "Added SQL panel: {title}"},
     "ws.delete_failed": {"zh": "删除失败：{detail}", "en": "Failed to delete: {detail}"},
     "ws.panel_deleted": {"zh": "已删除 SQL 面板", "en": "SQL panel deleted"},
+    "ws.reset_layout": {"zh": "重置布局", "en": "Reset layout"},
+    "ws.layout_reset": {
+        "zh": "布局已恢复默认",
+        "en": "Layout restored to default",
+    },
     "ws.batch_delete_failed": {
         "zh": "批量删除失败：{detail}",
         "en": "Batch delete failed: {detail}",
@@ -80,6 +103,14 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "ws.menu_copy_name": {"zh": "复制表名", "en": "Copy table name"},
     "ws.menu_copy_ref": {"zh": "复制引用", "en": "Copy reference"},
+    "ws.conn_info": {"zh": "查看连接信息", "en": "Connection info"},
+    "ws.conn_info_title": {
+        "zh": "连接信息：{name}",
+        "en": "Connection info: {name}",
+    },
+    "ws.conn_info_alias": {"zh": "别名", "en": "Alias"},
+    "ws.conn_info_type": {"zh": "类型", "en": "Type"},
+    "ws.conn_info_path": {"zh": "路径 / 连接串", "en": "Path / Conn string"},
     "ws.tables_count": {"zh": "{n} 张表", "en": "{n} table(s)"},
     "ws.columns_count": {"zh": "{n} 列", "en": "{n} col(s)"},
     "ws.no_columns": {"zh": "无列信息", "en": "No column info"},
@@ -106,6 +137,45 @@ _STRINGS: dict[str, dict[str, str]] = {
     "src.sheet_label": {
         "zh": "工作表（留空取第一个非空表）",
         "en": "Sheet (empty = first non-empty)",
+    },
+    "src.path_required": {
+        "zh": "请先选择文件",
+        "en": "Please pick a file first",
+    },
+    "src.remote_required": {
+        "zh": "主机、用户名、数据库名均为必填",
+        "en": "Host, username and database are required",
+    },
+    "src.validate": {"zh": "验证", "en": "Validate"},
+    "src.mode_dsn": {"zh": "使用 DSN 数据源", "en": "Use DSN"},
+    "src.mode_conn_str": {"zh": "手写连接串", "en": "Connection string"},
+    "src.browse_tables": {"zh": "浏览远程表", "en": "Browse tables"},
+    "src.pick_tables_title": {
+        "zh": "选择要导入的远程表",
+        "en": "Select remote tables to import",
+    },
+    "src.import_tables": {"zh": "导入", "en": "Import"},
+    "src.select_all": {"zh": "全选", "en": "Select all"},
+    "src.clear_all": {"zh": "清空", "en": "Clear"},
+    "ws.odbc_tables_failed": {
+        "zh": "获取远程表失败：{detail}",
+        "en": "Failed to list remote tables: {detail}",
+    },
+    "ws.odbc_imported": {
+        "zh": "已导入 {n} 张远程表{failed}",
+        "en": "Imported {n} remote table(s){failed}",
+    },
+    "ws.odbc_import_failed_part": {
+        "zh": "（{n} 张失败：{detail}）",
+        "en": " ({n} failed: {detail})",
+    },
+    "ws.odbc_none_selected": {
+        "zh": "请先勾选要导入的表",
+        "en": "Select tables to import first",
+    },
+    "ws.validate_ok": {
+        "zh": "验证通过：{alias} 可正常读取",
+        "en": "Validation passed: {alias} is readable",
     },
     "src.host": {"zh": "主机", "en": "Host"},
     "src.port": {"zh": "端口", "en": "Port"},
@@ -240,6 +310,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Detach “{name}”?",
     },
     "dl.cancel": {"zh": "取消", "en": "Cancel"},
+    "dl.close": {"zh": "关闭", "en": "Close"},
     "dl.delete": {"zh": "删除", "en": "Delete"},
     "dl.remove": {"zh": "移除", "en": "Remove"},
     "dl.detach": {"zh": "卸载", "en": "Detach"},

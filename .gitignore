@@ -1,1 +1,8 @@
 
+.idea
+DataUnite.iss
+.build
+.flet
+.venv
+build
+uv.lock

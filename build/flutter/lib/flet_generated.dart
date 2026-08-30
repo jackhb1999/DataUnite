@@ -8,6 +8,10 @@ import 'dart:convert';
 import 'package:flet/flet.dart';
 
 
+import 'package:flet_code_editor/flet_code_editor.dart' as flet_code_editor;
+
+import 'package:flet_datatable2/flet_datatable2.dart' as flet_datatable2;
+
 
 
 
@@ -24,5 +28,9 @@ final bootScreenOptions = (jsonDecode(utf8
     .cast<String, dynamic>();
 
 List<FletExtension> extensions = [
+
+  flet_code_editor.Extension(),
+
+  flet_datatable2.Extension(),
 
 ];

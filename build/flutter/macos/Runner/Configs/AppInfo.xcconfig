@@ -8,7 +8,7 @@
 PRODUCT_NAME = DataUnite
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.flet.dataunite
+PRODUCT_BUNDLE_IDENTIFIER = com.rustob.dataunite
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright (c) 2026 Your Company. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright (C) 2026 by Jackhb1999. All rights reserved.

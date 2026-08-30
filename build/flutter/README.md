@@ -8,9 +8,9 @@
 * `` - project description.
 * `DataUnite` - executable or bundle name on disk.
 * `DataUnite` - display name shown in window titles and about app dialogs.
-* `com.flet` - org name in reverse domain name notation, e.g. `com.mycompany.myproject`.
-* `Your Company` - the name of the company.
-* `Copyright (c) 2026 Your Company` - the copyright notice.
+* `com.rustob` - org name in reverse domain name notation, e.g. `com.mycompany.myproject`.
+* `rustob` - the name of the company.
+* `Copyright (C) 2026 by Jackhb1999` - the copyright notice.
 
 ## Icons
 

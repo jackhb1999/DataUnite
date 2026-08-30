@@ -89,11 +89,11 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "Your Company" "\0"
+            VALUE "CompanyName", "rustob" "\0"
             VALUE "FileDescription", "DataUnite" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "DataUnite" "\0"
-            VALUE "LegalCopyright", "Copyright (c) 2026 Your Company" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 by Jackhb1999" "\0"
             VALUE "OriginalFilename", "DataUnite.exe" "\0"
             VALUE "ProductName", "DataUnite" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

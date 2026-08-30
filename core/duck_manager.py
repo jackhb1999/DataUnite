@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime
 from decimal import Decimal
+from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Optional
@@ -68,6 +69,176 @@ def _quote_ident(name: str) -> str:
 
 def _escape_single(text: str) -> str:
     return text.replace("'", "''")
+
+
+#: 供界面层使用的公开别名（内部实现见 :func:`_quote_ident`）。
+quote_ident = _quote_ident
+
+
+def _split_top_level(text: str, sep: str = ",") -> list[str]:
+    """按顶层分隔符切分字符串，忽略括号/引号内的分隔符。
+
+    例如 ``"a INTEGER, b STRUCT(x INT, y INT)"`` 会被切成两段，
+    而不是被 STRUCT 内部的逗号误切。
+    """
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    quote: Optional[str] = None
+    for ch in text:
+        if quote is not None:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == sep and depth == 0:
+            part = "".join(buf).strip()
+            if part:
+                parts.append(part)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _match_outer(text: str, open_ch: str = "(", close_ch: str = ")") -> Optional[str]:
+    """返回第一对配对括号内的内容；没有配对括号时返回 None。"""
+    start = text.find(open_ch)
+    if start < 0:
+        return None
+    depth = 0
+    quote: Optional[str] = None
+    for i in range(start, len(text)):
+        ch = text[i]
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : i]
+    return None
+
+
+def _split_name_type(field: str) -> tuple[str, str]:
+    """把 ``"name TYPE"`` 拆成 (name, type)；没有名字时返回 ("", type)。
+
+    以第一个「括号外」的空白为界，避免 ``DECIMAL(1, 2)`` 这类
+    带空格的类型被误拆。
+    """
+    depth = 0
+    quote: Optional[str] = None
+    for i, ch in enumerate(field):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch.isspace() and depth == 0:
+            return field[:i].strip().strip('"'), field[i:].strip()
+    return "", field.strip()
+
+
+def is_compound_type(type_str: str) -> bool:
+    """判断类型是否为复合/嵌套类型（STRUCT/MAP/UNION/ARRAY/JSON 等）。"""
+    t = (type_str or "").strip().upper()
+    return (
+        t.startswith(("STRUCT", "MAP", "UNION", "ROW", "ARRAY", "JSON"))
+        or t.endswith("]")
+    )
+
+
+def _parse_node(field_type: str) -> dict:
+    """递归解析单个类型，返回 {name, type, children} 节点。"""
+    t = field_type.strip()
+    u = t.upper()
+    children: Optional[list[dict]] = None
+
+    if u.startswith(("STRUCT", "ROW", "UNION")):
+        inner = _match_outer(t)
+        if inner is not None:
+            fields: list[dict] = []
+            for f in _split_top_level(inner):
+                name, ftype = _split_name_type(f)
+                fields.append({**_parse_node(ftype), "name": name})
+            children = fields
+    elif u.startswith("MAP"):
+        inner = _match_outer(t)
+        if inner is not None:
+            kv = _split_top_level(inner)
+            if len(kv) == 2:
+                children = [
+                    {**_parse_node(kv[0]), "name": "key"},
+                    {**_parse_node(kv[1]), "name": "value"},
+                ]
+    elif u.startswith("ARRAY") or t.endswith("[]"):
+        inner = t[:-2].strip() if t.endswith("[]") else _match_outer(t)
+        if inner:
+            children = [{**_parse_node(inner), "name": "element"}]
+
+    return {"name": "", "type": t, "children": children}
+
+
+@lru_cache(maxsize=512)
+def parse_nested_type(type_str: str) -> Optional[tuple[dict, ...]]:
+    """解析 DuckDB 复合类型字符串，返回顶层子字段节点元组。
+
+    - ``STRUCT(a INT, b STRUCT(c VARCHAR))`` → 两个字段，b 内嵌子字段；
+    - ``MAP(K, V)`` → key / value 两个伪字段；
+    - ``ARRAY(T)`` / ``T[]`` → element 伪字段；
+    - ``UNION(...)`` → 各分支字段。
+    非复合类型或解析失败返回 None。结果为缓存对象，调用方不要修改。
+    """
+    if not is_compound_type(type_str):
+        return None
+    nodes = _parse_node(type_str.strip()).get("children") or []
+    return tuple(nodes) or None
+
+
+def flatten_json_structure(
+    structure: Any, prefix: str = ""
+) -> list[dict]:
+    """把 ``json_structure()`` 返回的嵌套 dict 拍平成字段节点树。
+
+    ``{"a": "VARCHAR", "b": {"c": "BIGINT"}}`` →
+    ``[{name: a, type: VARCHAR}, {name: b, type: JSON, children: [...]}]``。
+    """
+    out: list[dict] = []
+    if isinstance(structure, dict):
+        for key, value in structure.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if isinstance(value, dict):
+                out.append({
+                    "name": path,
+                    "type": "JSON",
+                    "children": flatten_json_structure(value, path),
+                })
+            else:
+                out.append({"name": path, "type": str(value), "children": None})
+    return out
 
 
 def _sniff_kind(path: str) -> str:
@@ -388,6 +559,116 @@ class CrossDbManager:
             }
             self._words_cache = None
         return alias
+
+    #: 各类后端通用的"列出表"元数据 SQL，按顺序降级尝试。
+    _ODBC_TABLE_QUERIES = (
+        # SQL Server / MySQL / PostgreSQL / Snowflake 等均支持
+        # INFORMATION_SCHEMA.TABLES。
+        "SELECT table_schema, table_name FROM "
+        "information_schema.tables WHERE table_type IN "
+        "('BASE TABLE', 'VIEW', 'TABLE')",
+        # Oracle：无 INFORMATION_SCHEMA，用数据字典视图。
+        "SELECT owner AS table_schema, table_name FROM all_tables",
+        # SQLite / Access 等轻量后端兜底。
+        "SELECT '' AS table_schema, name AS table_name FROM "
+        "sqlite_master WHERE type = 'table'",
+    )
+
+    #: 列表展示时跳过的系统 schema（大小写不敏感）。
+    _ODBC_SYSTEM_SCHEMAS = frozenset(
+        {
+            "information_schema",
+            "performance_schema",
+            "sys",
+            "pg_catalog",
+            "pg_toast",
+            "mysql",
+        }
+    )
+
+    def odbc_list_tables(
+        self, conn_str: str, extra: str = ""
+    ) -> list[dict]:
+        """连接 ODBC 数据源，尽量列出可导入的远程表。
+
+        DuckDB odbc 扩展没有 odbc_tables()/odbc_columns() 元数据函数，
+        这里通过 ``odbc_query`` 执行各后端通用的元数据 SQL 降级尝试。
+        返回 ``[{"schema": ..., "name": ..., "qualified": ...}]``，
+        qualified 为可直接用于 ``SELECT * FROM ...`` 的限定名。
+        驱动不支持任何已知元数据 SQL 时抛出异常（提示手动填写表名）。
+        """
+        conn_str = (conn_str or "").strip()
+        if not conn_str:
+            raise ValueError("请先填写 DSN 或连接串")
+        extra = (extra or "").strip()
+        if extra:
+            conn_str = conn_str + (
+                ";" if not conn_str.endswith(";") else ""
+            ) + extra
+        self._ensure_extension("odbc")
+        var = "__odbc_probe_tables"
+        results: list[dict] = []
+        last_error: Optional[Exception] = None
+        with self._lock:
+            try:
+                self._con.execute(
+                    f"SET VARIABLE {var} = odbc_connect(?)", [conn_str]
+                )
+            except Exception as exc:  # noqa: BLE001 - 连接失败统一包装
+                raise ValueError(
+                    "ODBC 连接失败，请检查 DSN/连接串与驱动配置"
+                    f"（{type(exc).__name__}: {exc}）"
+                ) from exc
+            try:
+                for meta_sql in self._ODBC_TABLE_QUERIES:
+                    try:
+                        rows = self._con.execute(
+                            "SELECT table_schema, table_name FROM "
+                            f"odbc_query(getvariable('{var}'), "
+                            f"'{_escape_single(meta_sql)}')"
+                        ).fetchall()
+                    except Exception as exc:  # noqa: BLE001 - 换下一种写法
+                        last_error = exc
+                        continue
+                    for schema, name in rows:
+                        schema = (schema or "").strip()
+                        name = (name or "").strip()
+                        if not name:
+                            continue
+                        if schema.lower() in self._ODBC_SYSTEM_SCHEMAS:
+                            continue
+                        qualified = (
+                            f"{schema}.{name}" if schema else name
+                        )
+                        results.append(
+                            {
+                                "schema": schema,
+                                "name": name,
+                                "qualified": qualified,
+                            }
+                        )
+                    if results:
+                        break
+            finally:
+                try:
+                    self._con.execute(
+                        f"SELECT odbc_close(getvariable('{var}'))"
+                    )
+                except Exception:  # noqa: BLE001 - 探测连接关闭失败忽略
+                    pass
+        if not results and last_error is not None:
+            raise ValueError(
+                "无法通过该 ODBC 驱动列出远程表，请手动填写表名或查询语句"
+                f"（{type(last_error).__name__}: {last_error}）"
+            )
+        # 去重并排序，便于界面勾选。
+        seen: set[str] = set()
+        unique: list[dict] = []
+        for item in sorted(results, key=lambda r: r["qualified"].lower()):
+            if item["qualified"] not in seen:
+                seen.add(item["qualified"])
+                unique.append(item)
+        return unique
 
     # ------------------------------------------------------------------
     # 数据文件（CSV / Excel）
@@ -800,6 +1081,46 @@ class CrossDbManager:
                 f"DESCRIBE {_quote_ident(alias)}"
             ).fetchall()
         return [{"name": r[0], "type": r[1]} for r in rows]
+
+    def json_column_structure(
+        self, ref_sql: str, col_name: str
+    ) -> Optional[list[dict]]:
+        """采样 JSON 列的第一条非空值，返回其结构化的字段树。
+
+        使用 DuckDB 的 ``json_structure()`` 函数；表为空或全部为 NULL、
+        函数不可用时返回 None。
+        """
+        col = _quote_ident(col_name)
+        with self._lock:
+            try:
+                row = self._con.execute(
+                    f"SELECT json_structure({col}) FROM {ref_sql} "
+                    f"WHERE {col} IS NOT NULL LIMIT 1"
+                ).fetchone()
+            except Exception:  # noqa: BLE001 - 采样失败按无子字段处理
+                return None
+        if not row or not row[0]:
+            return None
+        try:
+            return flatten_json_structure(json.loads(row[0]))
+        except (ValueError, TypeError):
+            return None
+
+    def column_subfields(
+        self, ref_sql: str, col_name: str, col_type: str
+    ) -> list[dict]:
+        """返回复合类型列的子字段节点列表（可能多层嵌套）。
+
+        - JSON 列：采样第一条数据用 ``json_structure()`` 推断结构；
+        - STRUCT/MAP/UNION/ARRAY：纯 Python 解析类型字符串，无查询开销。
+        非复合类型或解析失败返回空列表。
+        """
+        if (col_type or "").strip().upper().startswith("JSON"):
+            nodes = self.json_column_structure(ref_sql, col_name)
+            if nodes is not None:
+                return nodes
+        parsed = parse_nested_type(col_type) or ()
+        return [dict(node) for node in parsed]
 
     def database_path(self, name: str) -> str:
         for db in self.list_databases():

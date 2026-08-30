@@ -19,7 +19,7 @@ val flutterVersionCode = localProperties.getProperty("flutter.versionCode")?.toI
 val flutterVersionName = localProperties.getProperty("flutter.versionName") ?: "1.0"
 
 android {
-    namespace = "com.flet.dataunite"
+    namespace = "com.rustob.dataunite"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -61,7 +61,7 @@ android {
     
 
     defaultConfig {
-        applicationId = "com.flet.dataunite"
+        applicationId = "com.rustob.dataunite"
         val resolvedMinSdk = flutter.minSdkVersion
         minSdk = resolvedMinSdk
         val resolvedTargetSdk = flutter.targetSdkVersion
