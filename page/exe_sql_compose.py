@@ -182,11 +182,11 @@ def _title_text(item: ComposeItem, index: int) -> str:
 
 @ft.component
 def exeSQLCompose(
-    item: ComposeItem,
-    on_remove,
-    index: int = 0,
-    select_mode: bool = False,
-    on_select_change=None,
+        item: ComposeItem,
+        on_remove,
+        index: int = 0,
+        select_mode: bool = False,
+        on_select_change=None,
 ):
     """一块 SQL 面板：标题栏 + 说明 + 编辑器 + 执行 + 结果。"""
     item, _ = ft.use_state(item)
@@ -267,7 +267,7 @@ def exeSQLCompose(
         _go_page(item.page_idx + 1)
 
     def last_page(_e):
-        _go_page(10**9)
+        _go_page(10 ** 9)
 
     def jump_page(_e):
         try:
@@ -324,7 +324,7 @@ def exeSQLCompose(
         )
     else:
         start = item.page_idx * PAGE_SIZE
-        page_rows = result.rows[start : start + PAGE_SIZE]
+        page_rows = result.rows[start: start + PAGE_SIZE]
         total_pages = max(1, -(-result.total_rows // PAGE_SIZE))
         data_table = ft.DataTable(
             columns=[
@@ -349,6 +349,8 @@ def exeSQLCompose(
             [
                 ft.Row(
                     [
+                        # 预备导出操作符位置 todo！
+
                         ft.Container(expand=True),
                         ft.IconButton(
                             icon=ft.Icons.FIRST_PAGE,
@@ -393,7 +395,7 @@ def exeSQLCompose(
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Container(
-                    height=240,
+                    height=200,
                     padding=8,
                     border=ft.Border.all(
                         width=1, color=ft.Colors.OUTLINE_VARIANT
@@ -422,7 +424,7 @@ def exeSQLCompose(
     # ------------------------------------------------------------------
     line_count = max(1, item.sql.count("\n") + 1)
     # 估算高度：内容行高 + 上下内边距，限制在 100~320 之间。
-    editor_height = min(max(100, 34 + 18 * line_count), 320)
+    editor_height = min(30 + 18 * line_count, 320)
     # gutter 实际给行号列的空间 = width - 32（隐藏的错误/折叠列）- margin。
     gutter_width = 48 + len(str(line_count)) * 9
 
@@ -442,16 +444,6 @@ def exeSQLCompose(
                                 visible=select_mode,
                                 on_change=on_selected_change,
                             ),
-                            ft.IconButton(
-                                icon=(
-                                    ft.Icons.EXPAND_LESS
-                                    if item.expanded
-                                    else ft.Icons.EXPAND_MORE
-                                ),
-                                tooltip=_t("sq.expand_collapse"),
-                                icon_size=18,
-                                on_click=toggle_expand,
-                            ),
                             ft.Text(
                                 _title_text(item, index),
                                 size=15,
@@ -460,7 +452,10 @@ def exeSQLCompose(
                                 overflow=ft.TextOverflow.ELLIPSIS,
                                 expand=True,
                             ),
-                            ft.Container(expand=True),
+                            ft.Container(
+                                expand=True,
+                                         on_click=toggle_expand,
+                                         ),
                             ft.Text(
                                 _t("sq.allow_writes"),
                                 size=11,
@@ -472,11 +467,16 @@ def exeSQLCompose(
                                 tooltip=_t("sq.writable_tip"),
                             ),
                             ft.IconButton(
-                                icon=ft.Icons.NOTES,
-                                tooltip=_t("sq.note_label"),
+                                icon=(
+                                    ft.Icons.EXPAND_LESS
+                                    if item.expanded
+                                    else ft.Icons.EXPAND_MORE
+                                ),
+                                tooltip=_t("sq.expand_collapse"),
                                 icon_size=18,
-                                on_click=toggle_note,
+                                on_click=toggle_expand,
                             ),
+
                             ft.IconButton(
                                 icon=ft.Icons.DELETE_OUTLINE,
                                 tooltip=_t("sq.delete_panel"),
@@ -485,23 +485,61 @@ def exeSQLCompose(
                             ),
                         ],
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        tight=True,
                     ),
-                    ft.Container(
-                        visible=item.show_note,
-                        content=ft.TextField(
-                            value=item.note,
-                            label=_t("sq.note_label"),
-                            multiline=True,
-                            min_lines=1,
-                            max_lines=3,
-                            dense=True,
-                            on_change=on_note_change,
-                        ),
-                    ),
+
                     ft.Container(
                         visible=item.expanded,
                         content=ft.Column(
                             [
+                                ft.Row(
+                                    [
+                                        ft.OutlinedButton(
+                                            _t("sq.clear"),
+                                            icon=ft.Icons.CLEAR_ALL,
+                                            on_click=clear_sql,
+                                        ),
+                                        ft.FilledButton(
+                                            _t("sq.run"),
+                                            icon=ft.Icons.PLAY_ARROW,
+                                            on_click=run_sql,
+                                            disabled=item.running,
+                                        ),
+                                        ft.IconButton(
+                                            icon=ft.Icons.NOTES,
+                                            tooltip=_t("sq.note_label"),
+                                            icon_size=18,
+                                            on_click=toggle_note,
+                                        ),
+                                        ft.Container(
+                                            visible=item.show_note,
+                                            content=ft.TextField(
+                                                value=item.note,
+                                                label=_t("sq.note_label"),
+                                                multiline=True,
+                                                min_lines=1,
+                                                max_lines=3,
+                                                dense=True,
+                                                on_change=on_note_change,
+                                            ),
+                                        ),
+
+                                        ft.ProgressRing(
+                                            width=14,
+                                            height=14,
+                                            stroke_width=2,
+                                            visible=item.running,
+                                        ),
+                                        ft.Text(
+                                            item.status,
+                                            color=ft.Colors.GREY,
+                                            size=11,
+                                            expand=True,
+                                        ),
+
+                                    ],
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
                                 ft.Container(
                                     height=editor_height,
                                     border=ft.Border.all(
@@ -536,34 +574,7 @@ def exeSQLCompose(
                                         on_blur=on_editor_blur,
                                     ),
                                 ),
-                                ft.Row(
-                                    [
-                                        ft.ProgressRing(
-                                            width=14,
-                                            height=14,
-                                            stroke_width=2,
-                                            visible=item.running,
-                                        ),
-                                        ft.Text(
-                                            item.status,
-                                            color=ft.Colors.GREY,
-                                            size=11,
-                                            expand=True,
-                                        ),
-                                        ft.OutlinedButton(
-                                            _t("sq.clear"),
-                                            icon=ft.Icons.CLEAR_ALL,
-                                            on_click=clear_sql,
-                                        ),
-                                        ft.FilledButton(
-                                            _t("sq.run"),
-                                            icon=ft.Icons.PLAY_ARROW,
-                                            on_click=run_sql,
-                                            disabled=item.running,
-                                        ),
-                                    ],
-                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                ),
+
                                 result_view,
                             ],
                             spacing=8,

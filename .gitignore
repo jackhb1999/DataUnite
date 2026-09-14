@@ -6,3 +6,15 @@ DataUnite.iss
 .venv
 build
 uv.lock
+
+# Windows SDK packages and generated files
+.winapp
+
+# Development certificate
+devcert.pfx
+
+assets
+dist
+
+Package.appxmanifest
+winapp.yaml

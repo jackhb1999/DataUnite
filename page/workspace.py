@@ -301,13 +301,13 @@ def _probe_source(manager: "CrossDbManager", alias: str, src_type: str) -> None:
 
 
 def _source_form_fields(
-    state: WorkspaceState,
-    file_picker: ft.FilePicker,
-    on_attach,
-    on_validate,
-    on_browse_odbc,
-    on_source_change,
-    pick_db_file,
+        state: WorkspaceState,
+        file_picker: ft.FilePicker,
+        on_attach,
+        on_validate,
+        on_browse_odbc,
+        on_source_change,
+        pick_db_file,
 ) -> tuple[ft.Column, Callable[[], None], Callable[..., None]]:
     """构建添加数据源弹窗表单。
 
@@ -524,15 +524,15 @@ def _source_form_fields(
         dsn_field.disabled = state.odbc_mode != "dsn"
         conn_str_field.disabled = state.odbc_mode != "conn"
         for ctl in (
-            file_section,
-            remote_section,
-            odbc_section,
-            path_field,
-            encoding_dropdown,
-            sheet_field,
-            port_field,
-            dsn_field,
-            conn_str_field,
+                file_section,
+                remote_section,
+                odbc_section,
+                path_field,
+                encoding_dropdown,
+                sheet_field,
+                port_field,
+                dsn_field,
+                conn_str_field,
         ):
             try:
                 ctl.update()
@@ -585,7 +585,7 @@ def SQLWorkspace():
     manager = get_manager()
     meta = get_meta_store()
 
-        # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
     # 启动优化：先渲染轻量首屏（启动动画），再异步附加数据源与加载元数据，
     # 避免在 initial_state 中阻塞 UI 线程，同时呈现过渡动画。
     # ------------------------------------------------------------------
@@ -939,8 +939,8 @@ def SQLWorkspace():
         if cleaned[0].isdigit():
             cleaned = "t_" + cleaned
         taken = (
-            {d["name"] for d in manager.list_databases()}
-            | {f["alias"] for f in manager.list_files()}
+                {d["name"] for d in manager.list_databases()}
+                | {f["alias"] for f in manager.list_files()}
         )
         alias, i = cleaned, 1
         while alias in taken:
@@ -1370,7 +1370,7 @@ def SQLWorkspace():
         state.status = _t("ws.layout_reset")
 
     async def copy_table_ref(
-        db: str, schema: str, name: str, mode: str
+            db: str, schema: str, name: str, mode: str
     ):
         full = f'"{db}"."{schema}"."{name}"'
         text = full if mode == "full" else name
@@ -1428,11 +1428,11 @@ def SQLWorkspace():
         }
 
     def toggle_column(
-        owner_key: tuple,
-        path: str,
-        col_name: str,
-        col_type: str,
-        ref_sql: str,
+            owner_key: tuple,
+            path: str,
+            col_name: str,
+            col_type: str,
+            ref_sql: str,
     ):
         """展开/收起复合类型列；首次展开时解析子字段并缓存。"""
         key = (owner_key, path)
@@ -1451,10 +1451,10 @@ def SQLWorkspace():
             }
 
     def _column_row(
-        node: dict,
-        depth: int,
-        owner_key: tuple,
-        ref_sql: str,
+            node: dict,
+            depth: int,
+            owner_key: tuple,
+            ref_sql: str,
     ) -> ft.Control:
         """渲染一个列（或子字段）行：名称 + 类型徽标/摘要 + Tooltip。
 
@@ -1610,7 +1610,6 @@ def SQLWorkspace():
             expand=True,
         )
 
-
     db_items = []
     for db in state.dbs:
         db_name = db["name"]
@@ -1641,14 +1640,14 @@ def SQLWorkspace():
                 return handler
 
             col_rows = [
-                _column_row(
-                    c,
-                    0,
-                    key,
-                    _table_ref(db_name, t["schema"], t["name"]),
-                )
-                for c in cols
-            ] or [ft.Text(_t("ws.no_columns"), size=12, color=ft.Colors.GREY)]
+                           _column_row(
+                               c,
+                               0,
+                               key,
+                               _table_ref(db_name, t["schema"], t["name"]),
+                           )
+                           for c in cols
+                       ] or [ft.Text(_t("ws.no_columns"), size=12, color=ft.Colors.GREY)]
             table_tile = ft.Container(
                 on_click=make_toggle_table_handler(),
                 padding=ft.Padding(left=8, top=4, bottom=4, right=8),
@@ -1901,26 +1900,26 @@ def SQLWorkspace():
         padding=12,
         content=ft.Column(
             [
-                  ft.Row([
-                # ft.Text("数据源", size=18, weight=ft.FontWeight.BOLD),
-                ft.OutlinedButton(
-                    _t("set.title"),
-                    icon=ft.Icons.SETTINGS,
-                    on_click=go_settings,
-                ),
-                ft.FilledButton(
-                    _t("ws.add_source"),
-                    icon=ft.Icons.ADD_LINK,
-                    on_click=open_add_source_dialog,
-                ),
-                ft.IconButton(
-                    icon=ft.Icons.RESTORE,
-                    tooltip=_t("ws.reset_layout"),
-                    on_click=reset_layout,
-                ),
+                ft.Row([
+                    # ft.Text("数据源", size=18, weight=ft.FontWeight.BOLD),
+                    ft.OutlinedButton(
+                        _t("set.title"),
+                        icon=ft.Icons.SETTINGS,
+                        on_click=go_settings,
+                    ),
+                    ft.FilledButton(
+                        _t("ws.add_source"),
+                        icon=ft.Icons.ADD_LINK,
+                        on_click=open_add_source_dialog,
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.RESTORE,
+                        tooltip=_t("ws.reset_layout"),
+                        on_click=reset_layout,
+                    ),
                 ],
 
-                  ),
+                ),
 
                 ft.Divider(),
                 ft.Row(
@@ -2090,7 +2089,7 @@ def SQLWorkspace():
                             ),
                         )
                     ],
-                    spacing=12,
+                    spacing=6,
                     scroll=ft.ScrollMode.AUTO,
                     expand=True,
                 ),
